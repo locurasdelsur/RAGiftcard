@@ -46,7 +46,10 @@ const templateMap: Record<string, string> = {
   "steam-20 USD": "steam-20.png",
 }
 
-function sheetNameFor(raffleType: string, platform: string): string {
+function sheetNameFor(raffleType: string, platform: string, participates: boolean): string {
+  if (!participates) {
+    return platform === "roblox" ? "RobloxNoParticipa" : "SteamNoParticipa"
+  }
   if (raffleType === "normal") return platform === "roblox" ? "Roblox" : "Steam"
   return platform === "roblox" ? "RobloxML" : "SteamML"
 }
@@ -79,7 +82,7 @@ async function getNextNumber(raffleType: string, platform: string, product: stri
   // On first use of this key since server start, sync from Sheets
   if (!syncedFromSheets.has(key)) {
     syncedFromSheets.add(key)
-    const sheet = sheetNameFor(raffleType, platform)
+    const sheet = sheetNameFor(raffleType, platform, true)
     const maxFromSheets = await fetchMaxFromSheets(sheet)
     console.log("[v0] Sheets max for", sheet, ":", maxFromSheets)
     // Use whichever is larger: the Sheets max or the configured base
@@ -122,47 +125,32 @@ export async function POST(req: NextRequest) {
       }
 
       raffleNumber = await getNextNumber(raffleType, platform, product)
+    }
 
-      // Send to export sheets endpoint and Google Sheets
-      try {
-        await fetch(`${process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"}/api/export-sheets`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: raffleType,
-            code,
-            raffleNumber,
-            name,
-            phone,
-            platform,
-            product,
-            participates: true,
-          }),
-        })
-      } catch (error) {
-        console.error("[v0] Failed to save raffle entry:", error)
-        // Don't fail the request if export fails
-      }
-    } else {
-      // User doesn't participate in raffle, still save to sheets
-      try {
-        await fetch(`${process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000"}/api/export-sheets`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            type: raffleType,
-            code,
-            raffleNumber: null,
-            name,
-            phone,
-            platform,
-            product,
-            participates: false,
-          }),
-        })
-      } catch (error) {
-        console.error("[v0] Failed to save non-participant entry:", error)
-      }
+    // Determine sheet name based on participation and raffle type
+    const sheetName = sheetNameFor(raffleType, platform, participates)
+
+    // Send directly to Google Sheets
+    try {
+      const sheetsRes = await fetch(SHEETS_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sheetName,
+          raffleType,
+          code,
+          raffleNumber: raffleNumber || null,
+          name: name || "",
+          phone: phone || "",
+          platform,
+          product,
+          timestamp: new Date().toLocaleString("es-AR"),
+        }),
+      })
+      console.log("[v0] Google Sheets response status:", sheetsRes.status)
+    } catch (error) {
+      console.error("[v0] Failed to save to Google Sheets:", error)
+      // Don't fail the request if sheets export fails
     }
 
     // Get template URL
