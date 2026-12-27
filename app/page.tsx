@@ -145,20 +145,12 @@ export default function GiftCardGenerator() {
 
   const handleShare = async () => {
     if (!generatedData || !shareFile) return
-    const text = shareText(generatedData)
-    // Copia de respaldo: algunos celulares descartan el texto al compartir una imagen
-    navigator.clipboard?.writeText(text).catch(() => {})
-    if (navigator.canShare?.({ files: [shareFile] })) {
-      try {
-        await navigator.share({ files: [shareFile], text })
-        setNotice("Si el enlace no apareció en el chat, pegalo: ya está copiado.")
-      } catch {
-        // El usuario cerró el menú de compartir
-      }
-    } else {
-      saveFile(shareFile)
-      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener")
-      setNotice("Se descargó la imagen: adjuntala en el chat de WhatsApp.")
+    saveFile(shareFile)
+    try {
+      await navigator.clipboard.writeText(shareText(generatedData))
+      setNotice("Imagen descargada. El mensaje con el enlace quedó copiado: pegalo en el chat.")
+    } catch {
+      setNotice("Imagen descargada. Usá «Copiar enlace para raspar» para copiar el enlace.")
     }
   }
 
@@ -366,7 +358,7 @@ export default function GiftCardGenerator() {
                     className="w-full bg-green-600 text-white hover:bg-green-700"
                   >
                     <Share2 className="mr-2 h-4 w-4" />
-                    Enviar por WhatsApp (para raspar)
+                    Descargar imagen para WhatsApp (tapada)
                   </Button>
                   <Button onClick={handleCopyLink} className="w-full bg-slate-600 text-white hover:bg-slate-500">
                     <Link2 className="mr-2 h-4 w-4" />
