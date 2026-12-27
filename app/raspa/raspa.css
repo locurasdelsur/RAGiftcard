@@ -1,0 +1,26 @@
+.scratch-page { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 16px; color: #fff; text-align: center; overflow: hidden; position: relative; perspective: 1200px; background: radial-gradient(circle at 50% 40%, #2b2d33, #0b0c10 75%); }
+.scratch-page h1 { font-size: 1.4rem; font-weight: 700; }
+.scratch-card { position: relative; width: min(100%, 480px, 62dvh); opacity: 0; filter: drop-shadow(0 24px 30px rgba(0,0,0,.6)); }
+.scratch-card.in { opacity: 1; animation: spin-in 1.8s cubic-bezier(.2,.7,.2,1); }
+.scratch-card .face { display: block; width: 100%; height: auto; border-radius: 14px; }
+.scratch-card .foil { position: absolute; touch-action: none; cursor: crosshair; transition: opacity .6s; }
+.scratch-card .foil.gone { opacity: 0; pointer-events: none; }
+.scratch-page code { font-size: 1.3rem; word-break: break-all; }
+.scratch-page button { background: #10b981; border-radius: 10px; padding: 12px 22px; font-weight: 700; cursor: pointer; }
+.scratch-page button.link { background: none; font-weight: 400; font-size: .85rem; color: #9ca3af; text-decoration: underline; }
+.spark { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #e8b96a; opacity: .35; filter: blur(2px); animation: float 9s ease-in-out infinite alternate; pointer-events: none; }
+@keyframes spin-in { from { transform: rotateY(-360deg) scale(.6); opacity: 0; } to { transform: rotateY(0) scale(1); opacity: 1; } }
+@keyframes float { to { transform: translateY(-40px); opacity: .1; } }
+@media (prefers-reduced-motion: reduce) { .scratch-card.in, .spark { animation: none; } }
+.flipper { position: relative; transform-style: preserve-3d; transition: transform .8s; }
+.flipper.flipped { transform: rotateY(180deg); }
+.flipper .face, .back { backface-visibility: hidden; -webkit-backface-visibility: hidden; }
+.flipper .face { cursor: pointer; }
+.flipper.flipped .face { pointer-events: none; }
+.back { position: absolute; inset: 0; transform: rotateY(180deg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 6%; border-radius: 14px; border: 2px solid #38bdf8; background: linear-gradient(160deg, #1e40af, #0b1437 65%); pointer-events: none; }
+.flipper.flipped .back { pointer-events: auto; }
+.back.art { padding: 0; border: 0; background: none; display: block; }
+.back .art-face { display: block; width: 100%; height: 100%; border-radius: 14px; }
+.art-slot { position: absolute; }
+.art-slot .foil { position: absolute; left: 0; top: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; transition: opacity .6s; border-radius: 6px; }
+.art-slot .foil.gone { opacity: 0; pointer-events: none; }

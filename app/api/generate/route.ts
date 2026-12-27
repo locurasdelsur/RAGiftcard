@@ -1,173 +1,64 @@
-import { NextRequest, NextResponse } from "next/server"
+import { NextResponse } from "next/server"
+import { checkPassword } from "@/lib/auth"
+import { PRODUCTS } from "@/lib/products"
 
-// In-memory counters used as a fast cache after we sync with Google Sheets.
-// Format: "{raffleType}-{platform}-{product}" => last assigned number
-const counters: Record<string, number> = {}
-// Track which keys have already been synced from Sheets on this server instance
-const syncedFromSheets = new Set<string>()
+const fail = (error: string, status: number) => NextResponse.json({ error }, { status })
 
-const SHEETS_URL =
-  process.env.GOOGLE_SHEETS_WEBHOOK_URL ||
-  "https://script.google.com/macros/s/AKfycbzOvopDrwJUU35bRu5_pT5gexaSIKmciZ6Bsuwjp5T6B6uRBrqoArdZIj8O_SMTiBJE/exec"
+export async function POST(req: Request) {
+  const denied = await checkPassword(req)
+  if (denied) return fail(denied.error, denied.status)
 
-// Base numbers for each product and raffle type (used only as a floor, never as source of truth)
-const baseNumbers: Record<string, Record<string, number>> = {
-  normal: {
-    "roblox-5 USD": 50001,
-    "roblox-10 USD": 100001,
-    "roblox-800 Robux": 80001,
-    "roblox-1000 Robux": 100001,
-    "roblox-2000 Robux": 200001,
-    "steam-5 USD": 51,
-    "steam-10 USD": 101,
-    "steam-20 USD": 201,
-  },
-  "mercado-libre": {
-    "roblox-5 USD": 60001,
-    "roblox-10 USD": 110001,
-    "roblox-800 Robux": 90001,
-    "roblox-1000 Robux": 110001,
-    "roblox-2000 Robux": 210001,
-    "steam-5 USD": 1051,
-    "steam-10 USD": 1101,
-    "steam-20 USD": 1201,
-  },
-}
+  const url = process.env.GOOGLE_SHEETS_WEBHOOK_URL
+  const token = process.env.SHEETS_TOKEN
+  if (!url || !token) return fail("Faltan GOOGLE_SHEETS_WEBHOOK_URL o SHEETS_TOKEN en Netlify", 500)
 
-// Template mapping
-const templateMap: Record<string, string> = {
-  "roblox-5 USD": "roblox-5.png",
-  "roblox-10 USD": "roblox-10.png",
-  "roblox-800 Robux": "roblox-800.png",
-  "roblox-1000 Robux": "roblox-1000.png",
-  "roblox-2000 Robux": "roblox-2000.png",
-  "steam-5 USD": "steam-5.png",
-  "steam-10 USD": "steam-10.png",
-  "steam-20 USD": "steam-20.png",
-}
+  const body = await req.json().catch(() => null)
+  if (!body) return fail("Pedido inválido", 400)
 
-function sheetNameFor(raffleType: string, platform: string, participates: boolean): string {
-  if (!participates) {
-    return platform === "roblox" ? "RobloxNoParticipa" : "SteamNoParticipa"
-  }
-  if (raffleType === "normal") return platform === "roblox" ? "Roblox" : "Steam"
-  return platform === "roblox" ? "RobloxML" : "SteamML"
-}
+  const text = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 100) : "")
+  const platform = text(body.platform)
+  const product = text(body.product)
+  const code = text(body.code)
+  const name = text(body.name)
+  const phone = text(body.phone)
+  const participates = body.participates === true
+  const raffleType = body.raffleType === "mercado-libre" ? "mercado-libre" : "normal"
 
-/**
- * Fetch the maximum raffleNumber already recorded in Google Sheets for a
- * given sheet. Returns null if the call fails or no numbers exist yet.
- */
-async function fetchMaxFromSheets(sheetName: string): Promise<number | null> {
+  if (!PRODUCTS.includes(`${platform}-${product}`) || !code) return fail("Faltan datos o el producto no existe", 400)
+  if (participates && (!name || !phone)) return fail("Completa nombre y teléfono para el sorteo", 400)
+
   try {
-    const url = `${SHEETS_URL}?action=getMax&sheet=${encodeURIComponent(sheetName)}`
-    const res = await fetch(url, { cache: "no-store" })
-    if (!res.ok) return null
-    const json = await res.json()
-    const max = Number(json?.max)
-    return isNaN(max) ? null : max
-  } catch {
-    return null
-  }
-}
+    // El número de sorteo lo asigna la hoja, así no se repite aunque la web se reinicie
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token,
+        platform,
+        product,
+        code,
+        name,
+        phone,
+        participates,
+        raffleType,
+        timestamp: new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" }),
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(9000),
+    })
+    const saved = await res.json()
+    if (!saved.success) return fail(saved.error || "La hoja no pudo guardar la venta", 502)
 
-/**
- * Returns the next raffle number for the given key, consulting Google Sheets
- * on the first call per server instance to avoid repeating already-used numbers.
- */
-async function getNextNumber(raffleType: string, platform: string, product: string): Promise<number> {
-  const key = `${raffleType}-${platform}-${product}`
-  const baseNum = (baseNumbers[raffleType as keyof typeof baseNumbers]?.[`${platform}-${product}`] ?? 1) - 1
-
-  // On first use of this key since server start, sync from Sheets
-  if (!syncedFromSheets.has(key)) {
-    syncedFromSheets.add(key)
-    const sheet = sheetNameFor(raffleType, platform, true)
-    const maxFromSheets = await fetchMaxFromSheets(sheet)
-    console.log("[v0] Sheets max for", sheet, ":", maxFromSheets)
-    // Use whichever is larger: the Sheets max or the configured base
-    counters[key] = Math.max(maxFromSheets ?? 0, baseNum)
-  }
-
-  if (counters[key] === undefined) {
-    counters[key] = baseNum
-  }
-
-  counters[key]++
-  return counters[key]
-}
-
-export async function POST(req: NextRequest) {
-  try {
-    const { platform, product, code, name, phone, participates, raffleType = "normal" } = await req.json()
-
-    if (!platform || !product || !code) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
-    }
-
-    if (!["normal", "mercado-libre"].includes(raffleType)) {
-      return NextResponse.json({ error: "Invalid raffle type" }, { status: 400 })
-    }
-
-    const key = `${platform}-${product}`
-    const templateFile = templateMap[key]
-
-    if (!templateFile) {
-      return NextResponse.json({ error: "Invalid platform or product" }, { status: 400 })
-    }
-
-    let raffleNumber: number | null = null
-
-    // Handle raffle participation
-    if (participates) {
-      if (!name || !phone) {
-        return NextResponse.json({ error: "Name and phone required for raffle" }, { status: 400 })
-      }
-
-      raffleNumber = await getNextNumber(raffleType, platform, product)
-    }
-
-    // Determine sheet name based on participation and raffle type
-    const sheetName = sheetNameFor(raffleType, platform, participates)
-
-    // Send directly to Google Sheets
-    try {
-      const sheetsRes = await fetch(SHEETS_URL, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sheetName,
-          raffleType,
-          code,
-          raffleNumber: raffleNumber || null,
-          name: name || "",
-          phone: phone || "",
-          platform,
-          product,
-          timestamp: new Date().toLocaleString("es-AR"),
-        }),
-      })
-      console.log("[v0] Google Sheets response status:", sheetsRes.status)
-    } catch (error) {
-      console.error("[v0] Failed to save to Google Sheets:", error)
-      // Don't fail the request if sheets export fails
-    }
-
-    // Get template URL
-    const templateUrl = `${process.env.NEXT_PUBLIC_BASE_URL || ""}/templates/${templateFile}`
-
-    // Return data for client-side rendering with CSS positioning
     return NextResponse.json({
       success: true,
-      templateUrl,
       code,
-      raffleNumber,
+      raffleNumber: saved.raffleNumber || null,
       platform,
       product,
-      raffleType,
+      repeated: saved.repeated === true,
     })
   } catch (error) {
-    console.error("Generation error:", error)
-    return NextResponse.json({ error: "Failed to generate image" }, { status: 500 })
+    console.error("Error al guardar en Google Sheets:", error)
+    return fail("No se pudo confirmar el guardado en la hoja. Vuelve a intentar: no se va a duplicar.", 502)
   }
 }

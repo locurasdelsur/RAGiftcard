@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -13,15 +13,18 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { Download, Loader2, Gift, Gamepad2 } from "lucide-react"
+import { Download, Loader2, Gift, Gamepad2, Share2, Link2 } from "lucide-react"
 import { GiftCardDisplay } from "@/components/gift-card-display"
+import { Login } from "@/components/login"
+import { CardData, canvasToFile, drawCard, scratchLink } from "@/lib/giftcard"
 
 type Platform = "roblox" | "steam"
 type RaffleType = "normal" | "mercado-libre"
 
 interface GenerateResponse {
   success: boolean
-  templateUrl: string
+  repeated?: boolean
+  error?: string
   code: string
   raffleNumber: number | null
   platform: string
@@ -30,11 +33,12 @@ interface GenerateResponse {
 }
 
 const products: Record<Platform, string[]> = {
-  roblox: ["5 USD", "10 USD", "800 Robux", "1000 Robux", "2000 Robux"],
+  roblox: ["5 USD", "10 USD", "500 Robux", "800 Robux", "1000 Robux", "2000 Robux"],
   steam: ["5 USD", "10 USD", "20 USD"],
 }
 
 export default function GiftCardGenerator() {
+  const [password, setPassword] = useState<string | null>(null)
   const [platform, setPlatform] = useState<Platform>("roblox")
   const [product, setProduct] = useState<string>(products.roblox[0])
   const [code, setCode] = useState("")
@@ -67,11 +71,13 @@ export default function GiftCardGenerator() {
     }
 
     setIsLoading(true)
+    // Se borra la tarjeta anterior para no enviarla por error si esta falla
+    setGeneratedData(null)
 
     try {
       const res = await fetch("/api/generate", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", "x-app-password": encodeURIComponent(password ?? "") },
         body: JSON.stringify({
           platform,
           product,
@@ -85,11 +91,13 @@ export default function GiftCardGenerator() {
 
       const data: GenerateResponse = await res.json()
 
+      if (res.status === 401) setPassword(null)
       if (!res.ok) {
         throw new Error(data.error || "Error al generar la imagen")
       }
 
       setGeneratedData(data)
+      if (data.repeated) setError("Ojo: ese código ya estaba cargado. Se muestra la misma venta, sin duplicarla.")
     } catch (err) {
       setError(err instanceof Error ? err.message : "Error desconocido")
     } finally {
@@ -97,123 +105,83 @@ export default function GiftCardGenerator() {
     }
   }
 
-  const handleDownload = async () => {
+  const cardData = (d: GenerateResponse): CardData => ({
+    key: `${d.platform}-${d.product}`,
+    code: d.code,
+    raffleNumber: d.raffleNumber,
+  })
+
+  // La imagen tapada se prepara antes: el celular solo deja compartir justo al tocar el botón.
+  const [shareFile, setShareFile] = useState<File | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    setShareFile(null)
+    setNotice(null)
     if (!generatedData) return
+    let cancelled = false
+    const canvas = document.createElement("canvas")
+    drawCard(canvas, cardData(generatedData), true)
+      .then(() => canvasToFile(canvas, "tu-gift-card.png"))
+      .then((file) => !cancelled && setShareFile(file))
+      .catch(() => !cancelled && setError("No se pudo preparar la imagen para compartir."))
+    return () => {
+      cancelled = true
+    }
+  }, [generatedData])
 
-    setIsLoading(true)
-    setError(null)
+  const saveFile = (file: File) => {
+    const url = URL.createObjectURL(file)
+    const a = document.createElement("a")
+    a.href = url
+    a.download = file.name
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }
 
-    try {
-      const SIZE = 1080
-      const { platform, code, raffleNumber, templateUrl } = generatedData
+  const shareText = (d: GenerateResponse) => `🎁 ¡Tu gift card! Raspá para ver el código: ${scratchLink(cardData(d))}`
 
-      // Ensure Geist Mono font is loaded before drawing on canvas
-      await document.fonts.load('bold 48px "Geist Mono"')
-      await document.fonts.load('bold 28px "Geist"')
-
-      // Load the template image
-      const img = new Image()
-      img.crossOrigin = "anonymous"
-      
-      await new Promise<void>((resolve, reject) => {
-        img.onload = () => resolve()
-        img.onerror = () => reject(new Error("Failed to load template image"))
-        img.src = templateUrl
-      })
-
-      // Create canvas
-      const canvas = document.createElement("canvas")
-      canvas.width = SIZE
-      canvas.height = SIZE
-      const ctx = canvas.getContext("2d")!
-
-      // Draw template image
-      ctx.drawImage(img, 0, 0, SIZE, SIZE)
-
-      // Draw code overlay using Geist Mono (same as preview)
-      if (code) {
-        let x: number, y: number, w: number, h: number, fontSize: number
-
-        if (platform === "roblox") {
-          x = SIZE * 0.16
-          y = SIZE * 0.54
-          w = SIZE * 0.68
-          h = SIZE * 0.14
-          fontSize = 46
-        } else {
-          // Steam: position code inside the white input field
-          x = SIZE * 0.18
-          y = SIZE * 0.51
-          w = SIZE * 0.64
-          h = SIZE * 0.08
-          fontSize = 38
-        }
-
-        ctx.font = `bold ${fontSize}px "Geist Mono", monospace`
-        ctx.fillStyle = "#000000"
-        ctx.textAlign = "center"
-        ctx.textBaseline = "middle"
-        ctx.fillText(code, x + w / 2, y + h / 2, w)
+  const handleShare = async () => {
+    if (!generatedData || !shareFile) return
+    const text = shareText(generatedData)
+    // Copia de respaldo: algunos celulares descartan el texto al compartir una imagen
+    navigator.clipboard?.writeText(text).catch(() => {})
+    if (navigator.canShare?.({ files: [shareFile] })) {
+      try {
+        await navigator.share({ files: [shareFile], text })
+        setNotice("Si el enlace no apareció en el chat, pegalo: ya está copiado.")
+      } catch {
+        // El usuario cerró el menú de compartir
       }
-
-      // Draw raffle number box
-      if (raffleNumber) {
-        const text = `Sorteo: ${raffleNumber}`
-        const fontSize = 28
-        const padX = 12
-        const padY = 6
-        
-        ctx.font = `bold ${fontSize}px "Geist", sans-serif`
-        const textWidth = ctx.measureText(text).width
-        
-        const boxW = textWidth + padX * 2
-        const boxH = fontSize + padY * 2
-        const boxX = SIZE * 0.025
-        const boxY = SIZE - boxH - SIZE * 0.03
-
-        // White background with rounded corners
-        ctx.fillStyle = "#ffffff"
-        ctx.shadowColor = "rgba(0, 0, 0, 0.2)"
-        ctx.shadowBlur = 8
-        ctx.shadowOffsetX = 0
-        ctx.shadowOffsetY = 2
-        ctx.beginPath()
-        ctx.roundRect(boxX, boxY, boxW, boxH, 6)
-        ctx.fill()
-        
-        // Reset shadow
-        ctx.shadowColor = "transparent"
-        ctx.shadowBlur = 0
-
-        // Draw text
-        ctx.fillStyle = "#000000"
-        ctx.textAlign = "left"
-        ctx.textBaseline = "top"
-        ctx.fillText(text, boxX + padX, boxY + padY)
-      }
-
-      // Download
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          setError("Error al generar la imagen.")
-          return
-        }
-        const url = URL.createObjectURL(blob)
-        const a = document.createElement("a")
-        a.href = url
-        a.download = `giftcard-${platform}-${Date.now()}.png`
-        document.body.appendChild(a)
-        a.click()
-        document.body.removeChild(a)
-        URL.revokeObjectURL(url)
-      }, "image/png")
-    } catch (err) {
-      console.error("[v0] Download error:", err)
-      setError("Error al descargar la imagen. Intenta de nuevo.")
-    } finally {
-      setIsLoading(false)
+    } else {
+      saveFile(shareFile)
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank", "noopener")
+      setNotice("Se descargó la imagen: adjuntala en el chat de WhatsApp.")
     }
   }
+
+  const handleCopyLink = async () => {
+    if (!generatedData) return
+    await navigator.clipboard.writeText(scratchLink(cardData(generatedData)))
+    setNotice("Enlace copiado.")
+  }
+
+  const handleDownload = async () => {
+    if (!generatedData) return
+    setError(null)
+    try {
+      const canvas = document.createElement("canvas")
+      await drawCard(canvas, cardData(generatedData))
+      saveFile(await canvasToFile(canvas, `giftcard-${generatedData.platform}-${Date.now()}.png`))
+    } catch (err) {
+      console.error("Download error:", err)
+      setError("Error al descargar la imagen. Intenta de nuevo.")
+    }
+  }
+
+  if (password === null) return <Login onEnter={setPassword} />
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-slate-900 p-4 md:p-8">
@@ -386,7 +354,6 @@ export default function GiftCardGenerator() {
                 <div className="space-y-4">
                   <div data-gift-card-image>
                     <GiftCardDisplay
-                      templateUrl={generatedData.templateUrl}
                       code={generatedData.code}
                       raffleNumber={generatedData.raffleNumber}
                       platform={generatedData.platform}
@@ -394,11 +361,24 @@ export default function GiftCardGenerator() {
                     />
                   </div>
                   <Button
+                    onClick={handleShare}
+                    disabled={!shareFile}
+                    className="w-full bg-green-600 text-white hover:bg-green-700"
+                  >
+                    <Share2 className="mr-2 h-4 w-4" />
+                    Enviar por WhatsApp (para raspar)
+                  </Button>
+                  <Button onClick={handleCopyLink} className="w-full bg-slate-600 text-white hover:bg-slate-500">
+                    <Link2 className="mr-2 h-4 w-4" />
+                    Copiar enlace para raspar
+                  </Button>
+                  {notice && <p className="text-center text-sm text-emerald-400">{notice}</p>}
+                  <Button
                     onClick={handleDownload}
                     className="w-full bg-emerald-500 text-white hover:bg-emerald-600"
                   >
                     <Download className="mr-2 h-4 w-4" />
-                    Descargar Imagen
+                    Descargar imagen con el código visible
                   </Button>
                 </div>
               ) : (
@@ -413,22 +393,6 @@ export default function GiftCardGenerator() {
           </Card>
         </div>
 
-        {/* Instructions */}
-        <Card className="mt-8 border-slate-700 bg-slate-800/50 backdrop-blur">
-          <CardHeader>
-            <CardTitle className="text-white">📋 Instrucciones para Google Sheets</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4 text-slate-300">
-            <p>Para habilitar el guardado de datos del sorteo en Google Sheets:</p>
-            <ol className="list-inside list-decimal space-y-2 text-sm">
-              <li>Crea una hoja de Google Sheets con dos pestañas: <code className="rounded bg-slate-700 px-1">Roblox</code> y <code className="rounded bg-slate-700 px-1">Steam</code></li>
-              <li>Ve a <strong>Extensiones → Apps Script</strong></li>
-              <li>Pega el código del Apps Script proporcionado</li>
-              <li>Despliega como <strong>Web App</strong> con acceso &quot;Anyone&quot;</li>
-              <li>Copia la URL y agrégala en <code className="rounded bg-slate-700 px-1">/app/api/generate/route.ts</code></li>
-            </ol>
-          </CardContent>
-        </Card>
       </div>
     </div>
   )
