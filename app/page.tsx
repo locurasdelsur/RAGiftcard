@@ -17,6 +17,7 @@ import { Download, Loader2, Gift, Gamepad2, Share2, Link2 } from "lucide-react"
 import { GiftCardDisplay } from "@/components/gift-card-display"
 import { Login } from "@/components/login"
 import { CardData, canvasToFile, drawCard, scratchLink } from "@/lib/giftcard"
+import { scratchFile } from "@/lib/scratchfile"
 
 type Platform = "roblox" | "steam"
 type RaffleType = "normal" | "mercado-libre"
@@ -141,16 +142,21 @@ export default function GiftCardGenerator() {
     setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
-  const shareText = (d: GenerateResponse) => `🎁 ¡Tu gift card! Raspá para ver el código: ${scratchLink(cardData(d))}`
-
-  const handleShare = async () => {
-    if (!generatedData || !shareFile) return
+  const handleShare = () => {
+    if (!shareFile) return
     saveFile(shareFile)
+    setNotice("Imagen descargada.")
+  }
+
+  const handleScratchFile = async () => {
+    if (!generatedData) return
+    setError(null)
     try {
-      await navigator.clipboard.writeText(shareText(generatedData))
-      setNotice("Imagen descargada. El mensaje con el enlace quedó copiado: pegalo en el chat.")
-    } catch {
-      setNotice("Imagen descargada. Usá «Copiar enlace para raspar» para copiar el enlace.")
+      saveFile(await scratchFile(cardData(generatedData)))
+      setNotice("Raspadita descargada. En WhatsApp mandala como Documento (archivo raspadita.html).")
+    } catch (err) {
+      console.error("Scratch file error:", err)
+      setError("No se pudo crear la raspadita. Intenta de nuevo.")
     }
   }
 
@@ -352,13 +358,17 @@ export default function GiftCardGenerator() {
                       product={generatedData.product}
                     />
                   </div>
+                  <Button onClick={handleScratchFile} className="w-full bg-green-600 text-white hover:bg-green-700">
+                    <Share2 className="mr-2 h-4 w-4" />
+                    Descargar raspadita para WhatsApp (archivo)
+                  </Button>
                   <Button
                     onClick={handleShare}
                     disabled={!shareFile}
-                    className="w-full bg-green-600 text-white hover:bg-green-700"
+                    className="w-full bg-slate-600 text-white hover:bg-slate-500"
                   >
-                    <Share2 className="mr-2 h-4 w-4" />
-                    Descargar imagen para WhatsApp (tapada)
+                    <Download className="mr-2 h-4 w-4" />
+                    Descargar imagen tapada
                   </Button>
                   <Button onClick={handleCopyLink} className="w-full bg-slate-600 text-white hover:bg-slate-500">
                     <Link2 className="mr-2 h-4 w-4" />
